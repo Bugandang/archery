@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>Стрельба из лука 3D</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #000; overflow: hidden; font-family: Arial, sans-serif; }
+  canvas { display: block; }
+  #ui {
+    position: fixed; top: 20px; left: 50%; transform: translateX(-50%);
+    color: #fff; text-align: center; pointer-events: none;
+  }
+  #score { font-size: 28px; font-weight: bold; text-shadow: 0 0 10px #88ff44; }
+  #info { font-size: 15px; margin-top: 6px; color: #aaff88; }
+  #aim {
+    position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    pointer-events: none;
+  }
+  #aim svg { width: 60px; height: 60px; }
+  #draw-bar {
+    position: fixed; bottom: 40px; left: 50%; transform: translateX(-50%);
+    width: 220px; background: rgba(0,0,0,0.6); border: 2px solid #88ff44;
+    border-radius: 10px; overflow: hidden; display: none; pointer-events: none;
+  }
+  #draw-fill {
+    height: 22px; background: linear-gradient(90deg, #44ff44, #ffff00, #ff4444);
+    width: 0%; transition: width 0.04s;
+  }
+  #draw-label {
+    position: fixed; bottom: 68px; left: 50%; transform: translateX(-50%);
+    color: #fff; font-size: 13px; pointer-events: none; display: none;
+  }
+  #message {
+    position: fixed; top: 45%; left: 50%; transform: translate(-50%, -50%);
+    font-size: 56px; font-weight: bold; pointer-events: none; display: none;
+    text-shadow: 0 0 30px currentColor;
+  }
+  #timer-wrap {
+    position: fixed; top: 80px; left: 50%; transform: translateX(-50%);
+    width: 280px; background: rgba(0,0,0,0.5); border: 2px solid #666; border-radius: 10px;
+    overflow: hidden; pointer-events: none;
+  }
+  #timer-fill { height: 12px; background: #88ff44; width: 100%; }
+  #start-screen {
+    position: fixed; inset: 0; background: rgba(0,10,0,0.92);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; color: #fff;
+  }
+  #start-screen h1 { font-size: 56px; color: #88ff44; text-shadow: 0 0 20px #88ff44; margin-bottom: 20px; }
+  #start-screen p { font-size: 18px; color: #aaff88; margin: 6px 0; }
+  #start-btn {
+    margin-top: 30px; padding: 16px 48px; font-size: 24px; background: #88ff44;
+    border: none; border-radius: 8px; cursor: pointer; color: #001; font-weight: bold;
+  }
+  #start-btn:hover { box-shadow: 0 0 20px #88ff44; }
+  #wind-ui {
+    position: fixed; bottom: 80px; right: 30px; color: #aaffaa;
+    font-size: 14px; pointer-events: none; text-align: right;
+  }
+</style>
+</head>
+<body>
+<div id="start-screen">
+  <h1>🏹 СТРЕЛЬБА ИЗ ЛУКА 3D</h1>
+  <p>Вид от первого лица</p>
+  <p>Двигайте мышью — прицеливание</p>
+  <p>Зажмите ЛКМ — натягивайте тетиву</p>
+  <p>Отпустите — выстрел!</p>
+  <p>Мишени движутся — целься точнее!</p>
+  <p>У вас 10 стрел. Набери максимум очков!</p>
+  <button id="start-btn">НАТЯНУТЬ ЛУК</button>
+</div>
+<div id="ui">
+  <div id="score">Очки: 0 | Стрел: 10</div>
+  <div id="info">Зажмите ЛКМ для натяжения</div>
+</div>
+<div id="timer-wrap"><div id="timer-fill"></div></div>
+<div id="aim">
+  <svg viewBox="0 0 60 60" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <circle cx="30" cy="30" r="20" stroke="rgba(255,255,255,0.4)" stroke-width="1.5"/>
+    <circle cx="30" cy="30" r="10" stroke="rgba(255,255,255,0.5)" stroke-width="1.5"/>
+    <circle cx="30" cy="30" r="3" stroke="rgba(255,200,0,0.8)" stroke-width="1.5"/>
+    <line x1="30" y1="0" x2="30" y2="18" stroke="rgba(255,255,255,0.5)" stroke-width="1.5"/>
+    <line x1="30" y1="42" x2="30" y2="60" stroke="rgba(255,255,255,0.5)" stroke-width="1.5"/>
+    <line x1="0" y1="30" x2="18" y2="30" stroke="rgba(255,255,255,0.5)" stroke-width="1.5"/>
+    <line x1="42" y1="30" x2="60" y2="30" stroke="rgba(255,255,255,0.5)" stroke-width="1.5"/>
+  </svg>
+</div>
+<div id="draw-label">НАТЯЖЕНИЕ ТЕТИВЫ</div>
+<div id="draw-bar"><div id="draw-fill"></div></div>
+<div id="message"></div>
+<div id="wind-ui" id="wind-ui">Ветер: ←</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+let scene, camera, renderer;
+let bowGroup, arrowGroup;
+let targets = [];
+let arrows = [];
+let drawPower = 0, drawing = false;
+let score = 0, arrowsLeft = 10;
+let gameActive = false;
+let mouse = { x: 0, y: 0 };
+let messageTimer = 0;
+let wind = { x: 0, z: 0 };
+let gameOver = false;
+
+function init() {
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x87ceeb);
+  scene.fog = new THREE.Fog(0x87ceeb, 30, 120);
+
+  camera = new THREE.PerspectiveCamera(65, innerWidth / innerHeight, 0.01, 200);
+  camera.position.set(0, 1.7, 0);
+  camera.lookAt(0, 1.7, -30);
+
+  renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(innerWidth, innerHeight);
+  renderer.shadowMap.enabled = true;
+  document.body.appendChild(renderer.domElement);
+
+  buildScene();
+  spawnTargets();
+  setWind();
+
+  document.addEventListener('mousemove', onMouse);
+  document.addEventListener('mousedown', startDraw);
+  document.addEventListener('mouseup', releaseArrow);
+  window.addEventListener('resize', onResize);
+
+  animate();
+}
+
+function setWind() {
+  wind.x = (Math.random() - 0.5) * 0.003;
+  wind.z = (Math.random() - 0.5) * 0.001;
+  const dir = wind.x > 0 ? '→' : '←';
+  const strength = Math.abs(wind.x) > 0.0015 ? 'Сильный' : 'Слабый';
+  document.getElementById('wind-ui').textContent = `Ветер: ${dir} (${strength})`;
+}
+
+function buildScene() {
+  // Освещение
+  const sun = new THREE.DirectionalLight(0xfff5cc, 2);
+  sun.position.set(10, 20, 10);
+  sun.castShadow = true;
+  scene.add(sun);
+  const sky = new THREE.AmbientLight(0x8888cc, 0.8);
+  scene.add(sky);
+
+  // Земля (трава)
+  const groundGeo = new THREE.PlaneGeometry(200, 200, 20, 20);
+  const groundMat = new THREE.MeshPhongMaterial({ color: 0x3a7d2a });
+  const ground = new THREE.Mesh(groundGeo, groundMat);
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  scene.add(ground);
+
+  // Деревья (упрощённые)
+  for (let i = 0; i < 20; i++) {
+    const x = (Math.random() - 0.5) * 60;
+    const z = -15 - Math.random() * 60;
+    if (Math.abs(x) < 5) continue;
+    addTree(x, z);
+  }
+
+  // Горы на горизонте
+  for (let i = 0; i < 8; i++) {
+    const mGeo = new THREE.ConeGeometry(8 + Math.random() * 6, 15 + Math.random() * 10, 5);
+    const mMat = new THREE.MeshPhongMaterial({ color: 0x557755 });
+    const m = new THREE.Mesh(mGeo, mMat);
+    m.position.set((Math.random() - 0.5) * 120, 0, -90 - Math.random() * 30);
+    scene.add(m);
+  }
+
+  // Заборы/стойки
+  for (let i = 0; i < 5; i++) {
+    const pg = new THREE.BoxGeometry(0.1, 1.5, 0.1);
+    const pm = new THREE.MeshPhongMaterial({ color: 0x8B4513 });
+    const p = new THREE.Mesh(pg, pm);
+    p.position.set(-4 + i * 2, 0.75, -8);
+    scene.add(p);
+    if (i < 4) {
+      const rg = new THREE.BoxGeometry(2, 0.1, 0.1);
+      const r = new THREE.Mesh(rg, pm);
+      r.position.set(-3 + i * 2, 1.1, -8);
+      scene.add(r);
+    }
+  }
+
+  // Лук (виден в руках)
+  bowGroup = new THREE.Group();
+  const bowArc = new THREE.TorusGeometry(0.35, 0.02, 6, 20, Math.PI);
+  const bowMat = new THREE.MeshPhongMaterial({ color: 0x6B3E26 });
+  const bowMesh = new THREE.Mesh(bowArc, bowMat);
+  bowGroup.add(bowMesh);
+
+  // Тетива
+  const stringGeo = new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(0, -0.35, 0),
+    new THREE.Vector3(0, 0.35, 0)
+  ]);
+  const stringMat = new THREE.LineBasicMaterial({ color: 0xcccccc });
+  const bowString = new THREE.Line(stringGeo, stringMat);
+  bowGroup.add(bowString);
+
+  // Стрела на луке
+  const arrowShaft = new THREE.CylinderGeometry(0.005, 0.005, 0.6, 6);
+  const shaftMat = new THREE.MeshPhongMaterial({ color: 0xd4a56a });
+  const shaft = new THREE.Mesh(arrowShaft, shaftMat);
+  shaft.rotation.z = Math.PI / 2;
+  bowGroup.add(shaft);
+
+  bowGroup.position.set(0.25, 1.5, -0.5);
+  bowGroup.rotation.y = -0.3;
+  scene.add(bowGroup);
+}
+
+function addTree(x, z) {
+  const tg = new THREE.CylinderGeometry(0.1, 0.15, 1.5, 6);
+  const tm = new THREE.MeshPhongMaterial({ color: 0x5c3a1e });
+  const trunk = new THREE.Mesh(tg, tm);
+  trunk.position.set(x, 0.75, z);
+  scene.add(trunk);
+  const lg = new THREE.ConeGeometry(1.2, 3, 7);
+  const lm = new THREE.MeshPhongMaterial({ color: 0x1a5c1a });
+  const leaves = new THREE.Mesh(lg, lm);
+  leaves.position.set(x, 3, z);
+  scene.add(leaves);
+}
+
+function spawnTargets() {
+  // Очистить старые мишени
+  targets.forEach(t => scene.remove(t.group));
+  targets = [];
+
+  const distances = [15, 20, 30, 25, 18];
+  const pts = [1, 3, 10, 5, 2];
+
+  distances.forEach((dist, i) => {
+    const group = new THREE.Group();
+
+    // Стойка
+    const stakeGeo = new THREE.CylinderGeometry(0.04, 0.04, dist < 20 ? 1.8 : 2.2, 6);
+    const stakeMat = new THREE.MeshPhongMaterial({ color: 0x8B4513 });
+    const stake = new THREE.Mesh(stakeGeo, stakeMat);
+    stake.position.y = (dist < 20 ? 1.8 : 2.2) / 2;
+    group.add(stake);
+
+    // Круги мишени
+    const radii = [0.5, 0.38, 0.26, 0.14, 0.06];
+    const colors = [0xffffff, 0x000000, 0x4169E1, 0xff0000, 0xffff00];
+    radii.forEach((r, ri) => {
+      const cGeo = new THREE.CylinderGeometry(r, r, 0.05, 20);
+      const cMat = new THREE.MeshPhongMaterial({ color: colors[ri] });
+      const circle = new THREE.Mesh(cGeo, cMat);
+      circle.position.y = (dist < 20 ? 1.8 : 2.2) + 0.025;
+      circle.rotation.x = Math.PI / 2;
+      group.add(circle);
+    });
+
+    const angle = (i / distances.length) * Math.PI * 0.6 - Math.PI * 0.3;
+    group.position.set(Math.sin(angle) * dist * 0.3, 0, -dist);
+    scene.add(group);
+
+    targets.push({
+      group,
+      dist,
+      points: pts[i],
+      speed: dist < 20 ? 0.015 : 0.01,
+      dir: Math.random() > 0.5 ? 1 : -1,
+      range: 2 + Math.random() * 2,
+      baseX: group.position.x,
+      moving: Math.random() > 0.3
+    });
+  });
+}
+
+function onMouse(e) {
+  if (!gameActive) return;
+  mouse.x = (e.clientX / innerWidth - 0.5) * 2;
+  mouse.y = -(e.clientY / innerHeight - 0.5) * 2;
+  camera.rotation.y = -mouse.x * 0.4;
+  camera.rotation.x = mouse.y * 0.25;
+}
+
+function startDraw(e) {
+  if (!gameActive || arrowsLeft <= 0 || drawing || e.button !== 0) return;
+  drawing = true;
+  document.getElementById('draw-bar').style.display = 'block';
+  document.getElementById('draw-label').style.display = 'block';
+}
+
+function releaseArrow(e) {
+  if (!gameActive || !drawing || e.button !== 0) return;
+  drawing = false;
+  if (arrowsLeft <= 0) return;
+  shootArrow();
+  document.getElementById('draw-bar').style.display = 'none';
+  document.getElementById('draw-label').style.display = 'none';
+}
+
+function shootArrow() {
+  arrowsLeft--;
+  updateUI();
+
+  const speed = 0.3 + (drawPower / 100) * 0.5;
+  const dir = new THREE.Vector3(
+    mouse.x * 0.4 + wind.x * 20,
+    mouse.y * 0.25,
+    -1
+  ).normalize().multiplyScalar(speed);
+
+  // Добавляем стрелу в мир
+  const arrowMesh = new THREE.Group();
+  const shaftGeo = new THREE.CylinderGeometry(0.006, 0.006, 0.55, 6);
+  const shaftMat = new THREE.MeshPhongMaterial({ color: 0xd4a56a });
+  const shaft = new THREE.Mesh(shaftGeo, shaftMat);
+  shaft.rotation.z = Math.PI / 2;
+  arrowMesh.add(shaft);
+  const tipGeo = new THREE.ConeGeometry(0.012, 0.08, 6);
+  const tipMat = new THREE.MeshPhongMaterial({ color: 0x888888 });
+  const tip = new THREE.Mesh(tipGeo, tipMat);
+  tip.rotation.z = -Math.PI / 2;
+  tip.position.x = 0.3;
+  arrowMesh.add(tip);
+
+  arrowMesh.position.set(camera.position.x, camera.position.y, camera.position.z - 0.5);
+  arrowMesh.rotation.copy(camera.rotation);
+  scene.add(arrowMesh);
+
+  arrows.push({
+    mesh: arrowMesh,
+    vel: dir,
+    hit: false,
+    alive: true
+  });
+
+  drawPower = 0;
+  document.getElementById('draw-fill').style.width = '0%';
+}
+
+function showMessage(text, color) {
+  const el = document.getElementById('message');
+  el.textContent = text;
+  el.style.color = color;
+  el.style.display = 'block';
+  messageTimer = 100;
+}
+
+function updateUI() {
+  document.getElementById('score').textContent = `Очки: ${score} | Стрел: ${arrowsLeft}`;
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  if (!gameActive) { renderer.render(scene, camera); return; }
+
+  const t = Date.now() * 0.001;
+
+  // Зарядка лука
+  if (drawing) {
+    drawPower = Math.min(100, drawPower + 1.5);
+    document.getElementById('draw-fill').style.width = drawPower + '%';
+    // Анимация лука при натяжении
+    bowGroup.position.z = -0.5 + (drawPower / 100) * 0.15;
+  }
+
+  // Лук покачивается
+  bowGroup.position.x = 0.22 + Math.sin(t * 1.5) * 0.005 + mouse.x * 0.05;
+  bowGroup.position.y = 1.45 + Math.cos(t) * 0.005 + mouse.y * 0.05;
+  bowGroup.rotation.x = mouse.y * 0.25;
+  bowGroup.rotation.y = -0.3 + (-mouse.x * 0.4);
+
+  // Движение мишеней
+  targets.forEach(tgt => {
+    if (!tgt.moving) return;
+    tgt.group.position.x = tgt.baseX + Math.sin(t * tgt.speed * 30) * tgt.range;
+  });
+
+  // Полёт стрел
+  arrows.forEach(arrow => {
+    if (!arrow.alive) return;
+    arrow.vel.y -= 0.004;
+    arrow.vel.x += wind.x;
+    arrow.mesh.position.add(arrow.vel);
+
+    // Направление стрелы по полёту
+    arrow.mesh.lookAt(
+      arrow.mesh.position.x + arrow.vel.x * 10,
+      arrow.mesh.position.y + arrow.vel.y * 10,
+      arrow.mesh.position.z + arrow.vel.z * 10
+    );
+    arrow.mesh.rotateY(Math.PI / 2);
+
+    if (!arrow.hit) {
+      // Проверка попадания
+      targets.forEach(tgt => {
+        const tp = tgt.group.position;
+        const dx = arrow.mesh.position.x - tp.x;
+        const dy = arrow.mesh.position.y - (tp.y + 1.8);
+        const dz = arrow.mesh.position.z - tp.z;
+        const dist2D = Math.sqrt(dx*dx + dy*dy);
+        if (dist2D < 0.5 && Math.abs(dz) < 0.5) {
+          arrow.hit = true;
+          arrow.alive = false;
+          // Очки по зоне
+          let pts, color, msg;
+          if (dist2D < 0.06) { pts = tgt.points * 10; color = '#ffff00'; msg = `ЯБЛОЧКО! +${pts} 🎯`; }
+          else if (dist2D < 0.14) { pts = tgt.points * 5; color = '#ff4444'; msg = `ОТЛИЧНО! +${pts}`; }
+          else if (dist2D < 0.26) { pts = tgt.points * 3; color = '#4444ff'; msg = `ХОРОШО! +${pts}`; }
+          else if (dist2D < 0.38) { pts = tgt.points; color = '#ffffff'; msg = `ПОПАЛ! +${pts}`; }
+          else { pts = 0; color = '#888888'; msg = 'КРАЙ...'; }
+          score += pts;
+          showMessage(msg, color);
+          updateUI();
+          // Стрела застряла в мишени
+          arrow.mesh.position.set(tp.x + dx * 0.5, tp.y + 1.8 + dy * 0.5, tp.z);
+          scene.remove(arrow.mesh);
+          tgt.group.add(arrow.mesh);
+          arrow.mesh.position.set(dx, dy + 1.8, dz * 0.5);
+        }
+      });
+    }
+
+    // Стрела упала на землю
+    if (arrow.mesh.position.y < 0) {
+      arrow.alive = false;
+      scene.remove(arrow.mesh);
+    }
+  });
+
+  // Удалить мёртвые стрелы из массива
+  arrows = arrows.filter(a => a.alive || a.hit);
+
+  // Конец игры
+  if (arrowsLeft === 0 && arrows.every(a => !a.alive)) {
+    endGame();
+  }
+
+  if (messageTimer > 0) {
+    messageTimer--;
+    if (messageTimer === 0) document.getElementById('message').style.display = 'none';
+  }
+
+  renderer.render(scene, camera);
+}
+
+function endGame() {
+  if (gameOver) return;
+  gameOver = true;
+  gameActive = false;
+  let grade = '⭐';
+  if (score > 100) grade = '⭐⭐⭐';
+  else if (score > 40) grade = '⭐⭐';
+  document.getElementById('message').style.display = 'block';
+  document.getElementById('message').style.fontSize = '28px';
+  document.getElementById('message').style.color = '#88ff44';
+  document.getElementById('message').innerHTML =
+    `КОНЕЦ ИГРЫ!<br>${grade}<br>Итого очков: ${score}<br><button onclick="location.reload()" style="font-size:20px;padding:10px 30px;margin-top:20px;cursor:pointer;background:#88ff44;border:none;border-radius:8px;color:#001;font-weight:bold">Играть снова</button>`;
+}
+
+function onResize() {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+}
+
+document.getElementById('start-btn').addEventListener('click', () => {
+  document.getElementById('start-screen').style.display = 'none';
+  gameActive = true;
+  init();
+});
+</script>
+</body>
+</html>
